@@ -1,8 +1,12 @@
-version: "3.8"
 services:
- trivia-dart:
-  build:
-   context: .
-   dockerfile: Dockerfile
-  ports:
-   - "3000:3000"
+  trivia-dart:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_ENABLE_TRIVIADART: ${VITE_ENABLE_TRIVIADART:-false}
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
+        VITE_SUPABASE_APIKEY: ${VITE_SUPABASE_APIKEY:-}
+    ports:
+      - "3000:80"
+    restart: unless-stopped

@@ -1,20 +1,31 @@
-# Use Node.js 22 (required for Vite 7)
-FROM node:22-slim
+# Stage 1: Build static assets
+FROM node:24-slim AS builder
 
-# Set the working directory inside the container
 WORKDIR /app
 
-# Copy the package.json and package-lock.json files to the container
-COPY package*.json ./
+COPY package.json package-lock.json ./
+RUN npm ci
 
-# Install dependencies
-RUN npm install
-
-# Copy the application code to the container
 COPY . .
 
-# Expose the port that your application will run on
-EXPOSE 3000
+ARG VITE_ENABLE_TRIVIADART=false
+ARG VITE_SUPABASE_URL=""
+ARG VITE_SUPABASE_APIKEY=""
+ARG VITE_GIT_SHA=docker
 
-# Command to start your application
-CMD ["npm", "start"]
+ENV VITE_ENABLE_TRIVIADART=$VITE_ENABLE_TRIVIADART
+ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL
+ENV VITE_SUPABASE_APIKEY=$VITE_SUPABASE_APIKEY
+ENV VITE_GIT_SHA=$VITE_GIT_SHA
+
+RUN npm run build
+
+# Stage 2: Serve with nginx
+FROM nginx:alpine AS runner
+
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/dist /usr/share/nginx/html
+
+EXPOSE 80
+
+CMD ["nginx", "-g", "daemon off;"]

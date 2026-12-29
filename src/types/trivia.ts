@@ -1,36 +1,62 @@
-export interface TriviaQuestion {
+export type TriviaSourceId = "TriviaDart" | "The Trivia API" | "Open Trivia DB";
+
+export type QuestionDifficulty = "easy" | "medium" | "hard";
+
+export type TriviaCategoryMap = Record<string, string | number>;
+
+export interface NormalizedQuestion {
+	id: string;
 	question: string;
-	answer: string;
-	incorrect_answers?: string[];
-	correct_answer?: string;
-	correctAnswer?: string;
-	incorrectAnswers?: string[];
+	correctAnswer: string;
+	options: string[];
+	category: string;
+	difficulty?: QuestionDifficulty;
+	source: TriviaSourceId;
+}
+
+export interface OpenTdbQuestion {
+	type: string;
+	difficulty: string;
+	category: string;
+	question: string;
+	correct_answer: string;
+	incorrect_answers: string[];
+}
+
+export interface OpenTdbResponse {
+	response_code: number;
+	results: OpenTdbQuestion[];
+}
+
+export interface OpenTdbTokenResponse {
+	response_code: number;
+	response_message?: string;
+	token?: string;
+}
+
+export interface TriviaApiV2Question {
+	id: string;
+	category: string;
+	difficulty?: string;
+	question: {
+		text: string;
+	};
+	correctAnswer: string;
+	incorrectAnswers: string[];
 	type?: string;
 }
 
-export interface TriviaResponse {
-	results?: TriviaQuestion[];
-	response_code?: number;
+export interface TriviaDartRow {
+	id?: number | string;
+	category?: string;
+	question: string;
+	answer: string;
+	incorrect_answers: string[];
 }
 
-export interface TriviaSource {
-	[key: string]: string;
+export interface ScoreState {
+	correct: number;
+	incorrect: number;
+	streak: number;
+	bestStreak: number;
 }
-
-export interface TriviaCategory {
-	[key: string]: string | number;
-}
-
-export interface TriviaState {
-	selectedSource: string;
-	selectedCategory: string;
-	question: string | null;
-	answer: string | null;
-	questionType: string | null;
-	showAnswer: boolean;
-	options: string[];
-	loading: boolean;
-	error: string | null;
-	showAlert: boolean;
-	answerToastShown: boolean;
-} 

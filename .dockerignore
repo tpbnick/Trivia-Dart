@@ -1,0 +1,13 @@
+.git
+.gitignore
+.github
+node_modules
+dist
+dev-dist
+.env
+.env.*
+!.env.example
+*.log
+trivia.csv
+README.md
+LICENSE

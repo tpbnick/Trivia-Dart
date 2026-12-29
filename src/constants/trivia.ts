@@ -1,16 +1,10 @@
-import { TriviaCategory } from '../types/trivia';
+import type { TriviaCategoryMap, TriviaSourceId } from "../types/trivia";
 
-const ENABLE_TRIVIADART = import.meta.env.VITE_ENABLE_TRIVIADART === "true";
+export const THE_TRIVIA_API_BASE_URL = "https://the-trivia-api.com/v2/questions";
+export const OPEN_TRIVIA_DB_BASE_URL = "https://opentdb.com/api.php";
+export const OPEN_TRIVIA_DB_TOKEN_URL = "https://opentdb.com/api_token.php";
 
-export const TRIVIA_DART_URL = "/api/triviadart";
-
-export const TRIVIA_SOURCES: Record<string, string> = {
-	...(ENABLE_TRIVIADART ? { TriviaDart: TRIVIA_DART_URL } : {}),
-	"The Trivia API": "https://the-trivia-api.com/api/questions?limit=1",
-	"Open Trivia DB": "https://opentdb.com/api.php?amount=1",
-};
-
-export const TRIVIA_DB_CATEGORIES: TriviaCategory = {
+export const TRIVIA_DB_CATEGORIES: TriviaCategoryMap = {
 	Any: "",
 	"Art & Literature": "arts_and_literature",
 	"Film & TV": "film_and_tv",
@@ -24,7 +18,7 @@ export const TRIVIA_DB_CATEGORIES: TriviaCategory = {
 	"Sports & Leisure": "sport_and_leisure",
 };
 
-export const OPEN_TRIVIA_CATEGORIES: TriviaCategory = {
+export const OPEN_TRIVIA_CATEGORIES: TriviaCategoryMap = {
 	Any: 0,
 	Books: 10,
 	Film: 11,
@@ -41,7 +35,7 @@ export const OPEN_TRIVIA_CATEGORIES: TriviaCategory = {
 	"Video Games": 15,
 };
 
-export const TRIVIA_DART_CATEGORIES: TriviaCategory = {
+export const TRIVIA_DART_CATEGORIES: TriviaCategoryMap = {
 	Any: "",
 	Animals: "animals",
 	Celebrities: "celebrities",
@@ -63,4 +57,48 @@ export const TRIVIA_DART_CATEGORIES: TriviaCategory = {
 	World: "world",
 };
 
-export const TRIVIA_DART_CATEGORIES_ENABLED = ENABLE_TRIVIADART ? TRIVIA_DART_CATEGORIES : {}; 
+export function getAvailableSources(triviaDartEnabled: boolean): TriviaSourceId[] {
+	return triviaDartEnabled
+		? ["TriviaDart", "The Trivia API", "Open Trivia DB"]
+		: ["The Trivia API", "Open Trivia DB"];
+}
+
+export function getCategoriesForSource(source: TriviaSourceId): TriviaCategoryMap {
+	switch (source) {
+		case "Open Trivia DB":
+			return OPEN_TRIVIA_CATEGORIES;
+		case "TriviaDart":
+			return TRIVIA_DART_CATEGORIES;
+		default:
+			return TRIVIA_DB_CATEGORIES;
+	}
+}
+
+export function formatCategoryLabel(raw: string): string {
+	if (!raw) return "General";
+	const normalized = raw.replace(/[_-]+/g, " ").trim();
+	return normalized
+		.split(/\s+/)
+		.map((word) => {
+			const lower = word.toLowerCase();
+			if (lower === "and") return "&";
+			if (lower === "tv") return "TV";
+			return word.charAt(0).toUpperCase() + word.slice(1);
+		})
+		.join(" ");
+}
+
+export function resolveCategoryLabel(source: TriviaSourceId, raw: string): string {
+	if (!raw) return "General";
+	const categories = getCategoriesForSource(source);
+	const normalizedRaw = raw.trim().toLowerCase();
+
+	for (const [label, slug] of Object.entries(categories)) {
+		if (label === "Any") continue;
+		if (String(slug).toLowerCase() === normalizedRaw || label.toLowerCase() === normalizedRaw) {
+			return label;
+		}
+	}
+
+	return formatCategoryLabel(raw);
+}

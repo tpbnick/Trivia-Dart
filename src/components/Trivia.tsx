@@ -1,333 +1,367 @@
-import { useState, useCallback, useEffect } from "react";
-import About from "./About";
-import Settings from "./Settings";
-import toast, { Toaster } from "react-hot-toast";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
-	faCircleQuestion,
-	faGears,
-	faTimes,
-} from "@fortawesome/free-solid-svg-icons";
-import { supabase } from "./SupaBase";
-import { TriviaState, TriviaResponse } from "../types/trivia";
-import {
-	TRIVIA_SOURCES,
-	TRIVIA_DB_CATEGORIES,
-	OPEN_TRIVIA_CATEGORIES,
-	TRIVIA_DART_CATEGORIES,
-} from "../constants/trivia";
-import { decodeHTML, shuffleAnswers, arrangeAnswers, getTriviaUrl, handleTriviaError } from "../utils/trivia";
+	AlertCircle,
+	ArrowRight,
+	Check,
+	CircleHelp,
+	Flame,
+	RotateCcw,
+	Settings as SettingsIcon,
+	Trophy,
+	X,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Toaster } from "sonner";
+import { isDarkTheme } from "../constants/settings";
+import { useSettings } from "../hooks/useSettings";
+import { useTrivia } from "../hooks/useTrivia";
+import type { QuestionDifficulty, TriviaSourceId } from "../types/trivia";
+import AboutDialog from "./AboutDialog";
+import SettingsDialog from "./SettingsDialog";
+import SelectField from "./ui/SelectField";
 
-const INITIAL_STATE: TriviaState = {
-	selectedSource: Object.keys(TRIVIA_SOURCES)[0],
-	selectedCategory: "Any",
-	question: null,
-	answer: null,
-	questionType: null,
-	showAnswer: false,
-	options: [],
-	loading: false,
-	error: null,
-	showAlert: true,
-	answerToastShown: false,
-};
-
-const ENABLE_TRIVIADART = Object.prototype.hasOwnProperty.call(TRIVIA_SOURCES, "TriviaDart");
-
-// Helper function to get categories for current source
-const getCategoriesForSource = (source: string) => {
-	if (source === "Open Trivia DB") {
-		return OPEN_TRIVIA_CATEGORIES;
+function getDifficultyBadgeClass(difficulty: QuestionDifficulty): string {
+	switch (difficulty) {
+		case "easy":
+			return "badge-success";
+		case "medium":
+			return "badge-warning";
+		case "hard":
+			return "badge-error";
 	}
-	if (ENABLE_TRIVIADART && source === "TriviaDart") {
-		return TRIVIA_DART_CATEGORIES;
-	}
-	return TRIVIA_DB_CATEGORIES;
-};
-
-// Helper function to get button text
-const getButtonText = (hasShownQuestion: boolean, loading: boolean): string => {
-	if (loading) return "Loading...";
-	return hasShownQuestion ? "Next Question" : "Get Question";
-};
+}
 
 const Trivia = () => {
-	const [state, setState] = useState<TriviaState>(INITIAL_STATE);
-	const [hasShownQuestion, setHasShownQuestion] = useState(false);
+	const {
+		availableSources,
+		categories,
+		selectedSource,
+		selectedCategory,
+		question,
+		selectedOption,
+		hasAnswered,
+		loading,
+		error,
+		hasRequestedQuestion,
+		score,
+		fetchNextQuestion,
+		handleSourceChange,
+		handleCategoryChange,
+		selectOption,
+		resetScore,
+	} = useTrivia();
 
-	const handleSourceChange = useCallback((event: React.ChangeEvent<HTMLSelectElement>) => {
-		setState(prev => ({
-			...prev,
-			selectedSource: event.target.value,
-			selectedCategory: "Any",
-			showAnswer: false,
-		}));
-	}, []);
+	const { settings, setTheme, setFont, stepFontSize, resetSettings } = useSettings();
+	const [aboutOpen, setAboutOpen] = useState(false);
+	const [settingsOpen, setSettingsOpen] = useState(false);
 
-	const handleButtonClick = useCallback(async () => {
-		setHasShownQuestion(true);
-		setState(prev => ({
-			...prev,
-			loading: true,
-			showAnswer: false,
-			error: null,
-			question: null,
-			answerToastShown: false,
-		}));
+	const totalAnswered = score.correct + score.incorrect;
+	const toastTheme = isDarkTheme(settings.theme) ? "dark" : "light";
 
-		try {
-			if (ENABLE_TRIVIADART && state.selectedSource === "TriviaDart") {
-				const { data, error } = await supabase.rpc("get_random_question", {
-					input_category: TRIVIA_DART_CATEGORIES[state.selectedCategory],
-				});
-
-				if (error) {
-					throw new Error(`Error fetching data from Supabase: ${error.message}`);
-				}
-
-				if (!data || data.length === 0) {
-					throw new Error("No questions found for this category.");
-				}
-
-				const question = data[0];
-				setState(prev => ({
-					...prev,
-					question: question.question,
-					answer: question.answer,
-					options: arrangeAnswers([...question.incorrect_answers, question.answer]),
-				}));
-			} else {
-				const headers: Record<string, string> = {};
-				if (state.selectedSource === "TriviaDart") {
-					headers["x-api-key"] = import.meta.env.VITE_TRIVIA_DART_APIKEY;
-				}
-
-				const triviaUrl = getTriviaUrl(
-					state.selectedSource,
-					state.selectedCategory,
-					TRIVIA_SOURCES,
-					getCategoriesForSource(state.selectedSource)
-				);
-
-				const response = await fetch(triviaUrl, { headers });
-				if (state.selectedSource === "Open Trivia DB" && response.status === 429) {
-					toast.error("Rate limited from Open Trivia DB. Please wait a moment.", { position: "top-center" });
-					setState(prev => ({ ...prev, loading: false }));
-					return;
-				}
-				if (!response.ok) {
-					throw new Error(`HTTP error! status: ${response.status}`);
-				}
-
-				const data: TriviaResponse = await response.json();
-
-				if (state.selectedSource === "Open Trivia DB") {
-					if (data.response_code === 5) {
-						throw new Error("Rate limited from Open Trivia DB");
-					}
-
-					if (!data.results?.[0]) {
-						throw new Error("No question data received");
-					}
-
-					const question = data.results[0];
-					const allAnswers = [
-						decodeHTML(question.correct_answer || ""),
-						...(question.incorrect_answers || []).map((answer: string) =>
-							decodeHTML(answer)
-						),
-					];
-					setState(prev => ({
-						...prev,
-						options: shuffleAnswers(allAnswers),
-						question: decodeHTML(question.question),
-						answer: decodeHTML(question.correct_answer || ""),
-						questionType: question.type || null,
-					}));
-				} else {
-					if (!Array.isArray(data) || !data[0]) {
-						throw new Error("Invalid response format from The Trivia API");
-					}
-
-					const question = data[0];
-					const allAnswers = [
-						decodeHTML(question.correctAnswer || ""),
-						...(question.incorrectAnswers || []).map((answer: string) =>
-							decodeHTML(answer)
-						),
-					];
-					setState(prev => ({
-						...prev,
-						options: shuffleAnswers(allAnswers),
-						question: decodeHTML(question.question),
-						answer: decodeHTML(question.correctAnswer || ""),
-						questionType: null,
-					}));
-				}
-			}
-		} catch (error: unknown) {
-			const errorMessage = handleTriviaError(error);
-			setState(prev => ({ ...prev, error: errorMessage }));
-			toast.error(errorMessage, { position: "top-center" });
-		} finally {
-			setState(prev => ({ ...prev, loading: false }));
-		}
-	}, [state.selectedSource, state.selectedCategory]);
-
-	const handleCategoryChange = useCallback((event: React.ChangeEvent<HTMLSelectElement>) => {
-		setState(prev => ({
-			...prev,
-			selectedCategory: event.target.value,
-			showAnswer: false,
-		}));
-	}, []);
+	const sourceOptions = useMemo(
+		() => availableSources.map((source) => ({ value: source, label: source })),
+		[availableSources],
+	);
+	const categoryOptions = useMemo(
+		() => Object.keys(categories).map((category) => ({ value: category, label: category })),
+		[categories],
+	);
 
 	useEffect(() => {
-		if (state.question) {
-			handleButtonClick();
-		}
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [state.selectedCategory, handleButtonClick]);
+		const handleKeyDown = (event: KeyboardEvent) => {
+			if (aboutOpen || settingsOpen || event.metaKey || event.ctrlKey || event.altKey) {
+				return;
+			}
+
+			const target = event.target as HTMLElement | null;
+			const tagName = target?.tagName;
+			if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT") {
+				return;
+			}
+
+			if (question && !hasAnswered && !loading) {
+				const num = Number.parseInt(event.key, 10);
+				if (num >= 1 && num <= question.options.length) {
+					const option = question.options[num - 1];
+					if (option !== undefined) {
+						event.preventDefault();
+						selectOption(option);
+						return;
+					}
+				}
+			}
+
+			if (loading) {
+				return;
+			}
+
+			if (event.key === "n" || event.key === "N") {
+				event.preventDefault();
+				fetchNextQuestion();
+			} else if (
+				event.key === "Enter" &&
+				(hasAnswered || !question) &&
+				(tagName !== "BUTTON" || Boolean(target?.closest("[data-answer-option]")))
+			) {
+				event.preventDefault();
+				fetchNextQuestion();
+			}
+		};
+
+		window.addEventListener("keydown", handleKeyDown);
+		return () => window.removeEventListener("keydown", handleKeyDown);
+	}, [aboutOpen, settingsOpen, question, hasAnswered, loading, selectOption, fetchNextQuestion]);
+
+	const ctaLabel = loading ? "Loading..." : hasRequestedQuestion ? "Next Question" : "Get Question";
 
 	return (
-		<div className="my-1 flex flex-col items-center pt-4">
-			<div className="pt-3 pb-5 text-5xl font-mono select-none">Trivia🎯</div>
-			<div className="flex flex-row justify-center gap-4 py-4 w-full max-w-2xl px-4">
-				<div className="form-control flex-1 min-w-0 sm:flex-none sm:w-64">
-					<label className="label" htmlFor="source-select">
-						<span className="label-text">Source</span>
-					</label>
-					<select
-						id="source-select"
-						value={state.selectedSource}
-						onChange={handleSourceChange}
-						className="select select-bordered w-full max-w-full"
-					>
-						{Object.keys(TRIVIA_SOURCES).map((source) => (
-							<option key={source} value={source}>
-								{source}
-							</option>
-						))}
-					</select>
-				</div>
+		<main className="min-h-dvh flex flex-col items-center px-4 pt-6 pb-24">
+			<header className="flex flex-col items-center gap-3 w-full max-w-2xl">
+				<h1 className="text-5xl font-mono font-bold tracking-tight select-none">Trivia🎯</h1>
 
-				<div className="form-control flex-1 min-w-0 sm:flex-none sm:w-64">
-					<label className="label" htmlFor="category-select">
-						<span className="label-text">Category</span>
-					</label>
-					<select
-						id="category-select"
-						value={state.selectedCategory}
-						onChange={handleCategoryChange}
-						className="select select-bordered w-full max-w-full"
-					>
-						{Object.keys(getCategoriesForSource(state.selectedSource)).map((category) => (
-							<option key={category} value={category}>
-								{category}
-							</option>
-						))}
-					</select>
+				<div className="min-h-9 flex items-center justify-center">
+					{totalAnswered > 0 && (
+						<section
+							className="flex flex-wrap items-center justify-center gap-3 text-sm bg-base-200/80 border border-base-300 rounded-full px-4 py-1.5"
+							aria-label="Session score"
+						>
+							<span className="font-medium tabular-nums">
+								Score:{" "}
+								<strong>
+									{score.correct}/{totalAnswered}
+								</strong>
+							</span>
+							<span className="opacity-35" aria-hidden="true">
+								•
+							</span>
+							<span className="inline-flex items-center gap-1 tabular-nums">
+								<Flame
+									className={`size-4 ${score.streak > 0 ? "text-warning" : "opacity-45"}`}
+									aria-hidden="true"
+								/>
+								Streak: <strong>{score.streak}</strong>
+							</span>
+							{score.bestStreak > 1 && (
+								<>
+									<span className="opacity-35" aria-hidden="true">
+										•
+									</span>
+									<span className="inline-flex items-center gap-1 tabular-nums">
+										<Trophy className="size-4 text-accent" aria-hidden="true" />
+										Best: <strong>{score.bestStreak}</strong>
+									</span>
+								</>
+							)}
+							<button
+								type="button"
+								onClick={resetScore}
+								className="btn btn-ghost btn-xs btn-circle"
+								aria-label="Reset score"
+								title="Reset score"
+							>
+								<RotateCcw className="size-3.5" aria-hidden="true" />
+							</button>
+						</section>
+					)}
 				</div>
-			</div>
+			</header>
 
-			{state.selectedSource === "Open Trivia DB" && state.showAlert && (
-				<div className="alert alert-warning shadow-lg flex items-center justify-between max-w-xl px-6 py-3 mt-4">
-					<div className="flex items-center gap-3">
-						<FontAwesomeIcon icon={faCircleQuestion} className="text-2xl" />
-						<span className="text-base">
-							<strong>Open Trivia DB Rate Limit:</strong> 1 request per second. Please wait between questions.
-						</span>
-					</div>
-					<button
-						className="btn btn-sm btn-ghost ml-4"
-						onClick={() => setState(prev => ({ ...prev, showAlert: false }))}
-						aria-label="Close rate limit alert"
-					>
-						<FontAwesomeIcon icon={faTimes} />
-					</button>
-				</div>
-			)}
+			<section
+				aria-label="Trivia filters"
+				className="grid grid-cols-1 sm:grid-cols-2 gap-4 py-6 w-full max-w-2xl"
+			>
+				<SelectField
+					id="source-select"
+					label="Source"
+					value={selectedSource}
+					options={sourceOptions}
+					onChange={(value) => handleSourceChange(value as TriviaSourceId)}
+				/>
 
-			{state.question && (
-				<div className="mt-4 mb-6 w-full max-w-2xl flex flex-col items-center px-5 sm:px-0">
-					<p className="text-xl mb-6 text-center w-full flex items-center justify-center min-h-[3.5rem] text-base-content">
-						{state.question}
-					</p>
-					<div className="grid grid-cols-1 gap-2 w-full">
-						{state.options.map((option, index) => {
-							const isCorrect = option === state.answer;
-							const buttonClass = state.showAnswer
-								? isCorrect
-									? "btn-success"
-									: "btn-error"
-								: "btn-primary";
-							return (
-								<button
-									key={`${option}-${index}`}
-									className={`btn w-full ${buttonClass}`}
-									onClick={() => {
-										setState(prev => {
-											if (prev.answerToastShown) {
-												return { ...prev, showAnswer: true };
-											}
-											if (isCorrect) {
-												toast.success("Correct!", { position: "bottom-center" });
-											} else {
-												toast.error("Incorrect!", { position: "bottom-center" });
-											}
-											return { ...prev, showAnswer: true, answerToastShown: true };
-										});
-									}}
-								>
-									{option}
-								</button>
-							);
-						})}
-					</div>
-				</div>
-			)}
+				<SelectField
+					id="category-select"
+					label="Category"
+					value={selectedCategory}
+					options={categoryOptions}
+					onChange={handleCategoryChange}
+				/>
+			</section>
 
-			{state.question && !state.loading && (
-				<div className="flex justify-center mb-10">
-					<button
-						className="btn btn-primary"
-						onClick={handleButtonClick}
-						disabled={state.loading}
-					>
-						{getButtonText(hasShownQuestion, state.loading)}
-					</button>
-				</div>
-			)}
-
-			{!state.question && (
-				<button
-					className="btn btn-primary mt-4"
-					onClick={handleButtonClick}
-					disabled={state.loading}
+			{error && !loading && (
+				<div
+					role="alert"
+					className="alert alert-error alert-soft border border-error/30 w-full max-w-2xl mb-4"
 				>
-					{getButtonText(hasShownQuestion, state.loading)}
-				</button>
+					<AlertCircle className="size-5 shrink-0" aria-hidden="true" />
+					<span className="text-sm">{error}</span>
+					<button
+						type="button"
+						className="btn btn-sm btn-error btn-outline"
+						onClick={fetchNextQuestion}
+					>
+						Retry
+					</button>
+				</div>
 			)}
 
-			<div className="fixed bottom-4 right-4 flex gap-2">
-				<label htmlFor="about-modal">
-					<FontAwesomeIcon
-						icon={faCircleQuestion}
-						className="text-4xl transition-all duration-200 hover:scale-110 cursor-pointer"
-					/>
-				</label>
-				<label htmlFor="settings-modal">
-					<FontAwesomeIcon
-						icon={faGears}
-						className="text-4xl transition-all duration-200 hover:scale-110 cursor-pointer"
-					/>
-				</label>
+			{loading && (
+				<output
+					className="card bg-base-200/70 border border-base-300 shadow-sm w-full max-w-2xl mb-6 block"
+					aria-busy="true"
+					aria-label="Loading trivia question"
+				>
+					<div className="card-body gap-5">
+						<div className="flex gap-2">
+							<div className="skeleton h-5 w-28" />
+							<div className="skeleton h-5 w-16" />
+						</div>
+						<div className="space-y-2 py-2">
+							<div className="skeleton h-6 w-full" />
+							<div className="skeleton h-6 w-3/4 mx-auto" />
+						</div>
+						<div className="grid grid-cols-1 gap-2.5">
+							<div className="skeleton h-12 w-full" />
+							<div className="skeleton h-12 w-full" />
+							<div className="skeleton h-12 w-full" />
+							<div className="skeleton h-12 w-full" />
+						</div>
+					</div>
+				</output>
+			)}
+
+			{!loading && question && (
+				<section
+					aria-label="Current trivia question"
+					className="card bg-base-200/70 border border-base-300 shadow-sm w-full max-w-2xl mb-6"
+				>
+					<div className="card-body gap-5">
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<div className="flex flex-wrap items-center gap-2">
+								<span className="badge badge-outline badge-sm">{question.category}</span>
+								{question.difficulty && (
+									<span
+										className={`badge badge-sm capitalize ${getDifficultyBadgeClass(question.difficulty)}`}
+									>
+										{question.difficulty}
+									</span>
+								)}
+							</div>
+							<span className="text-xs text-base-content/60">{question.source}</span>
+						</div>
+
+						<p className="text-xl font-medium text-center leading-relaxed py-2 text-base-content">
+							{question.question}
+						</p>
+
+						<div className="grid grid-cols-1 gap-2.5">
+							{question.options.map((option, index) => {
+								const isCorrect = option === question.correctAnswer;
+								const isSelected = option === selectedOption;
+
+								let buttonVariant =
+									"bg-base-100 border border-base-content/18 text-base-content hover:border-primary hover:bg-primary/10";
+								if (hasAnswered) {
+									if (isCorrect) {
+										buttonVariant = "btn-success";
+									} else if (isSelected) {
+										buttonVariant = "btn-error";
+									} else {
+										buttonVariant =
+											"bg-base-100/50 border border-base-content/10 text-base-content/60 shadow-none";
+									}
+								}
+
+								return (
+									<button
+										key={`${question.id}-${option}`}
+										type="button"
+										data-answer-option=""
+										className={`btn h-auto min-h-12 py-3 px-4 w-full justify-between text-left font-medium ${buttonVariant} ${hasAnswered ? "pointer-events-none" : ""}`}
+										onClick={() => selectOption(option)}
+										aria-pressed={isSelected}
+										tabIndex={hasAnswered ? -1 : 0}
+									>
+										<span className="flex items-center gap-3 min-w-0">
+											<span
+												className="kbd kbd-xs hidden sm:inline-flex shrink-0 bg-base-content/10 text-current border-current/20"
+												aria-hidden="true"
+											>
+												{index + 1}
+											</span>
+											<span className="whitespace-normal break-words">{option}</span>
+										</span>
+										{hasAnswered && isCorrect && (
+											<Check className="size-5 shrink-0" aria-hidden="true" />
+										)}
+										{hasAnswered && isSelected && !isCorrect && (
+											<X className="size-5 shrink-0" aria-hidden="true" />
+										)}
+									</button>
+								);
+							})}
+						</div>
+					</div>
+				</section>
+			)}
+
+			<div className="flex flex-col items-center gap-3 mt-1">
+				<button
+					type="button"
+					className="btn btn-primary btn-wide gap-2"
+					onClick={fetchNextQuestion}
+					disabled={loading}
+				>
+					{loading && <span className="loading loading-spinner loading-sm" aria-hidden="true" />}
+					<span>{ctaLabel}</span>
+					{!loading && <ArrowRight className="size-4" aria-hidden="true" />}
+				</button>
+				{!hasRequestedQuestion && (
+					<p className="hidden sm:block text-xs text-base-content/55">
+						Shortcuts: <kbd className="kbd kbd-xs">1</kbd>–<kbd className="kbd kbd-xs">4</kbd> to
+						answer · <kbd className="kbd kbd-xs">N</kbd> or <kbd className="kbd kbd-xs">Enter</kbd>{" "}
+						for next
+					</p>
+				)}
 			</div>
 
-			<About />
-			<Settings />
-			<Toaster position="bottom-center" />
-		</div>
+			<div className="fixed bottom-4 right-4 flex items-center gap-2">
+				<button
+					type="button"
+					onClick={() => setAboutOpen(true)}
+					className="btn btn-circle btn-ghost bg-base-200/90 border border-base-300 backdrop-blur-sm shadow-sm hover:border-primary/50"
+					aria-label="About TriviaDart"
+					title="About"
+				>
+					<CircleHelp className="size-5" aria-hidden="true" />
+				</button>
+				<button
+					type="button"
+					onClick={() => setSettingsOpen(true)}
+					className="btn btn-circle btn-ghost bg-base-200/90 border border-base-300 backdrop-blur-sm shadow-sm hover:border-primary/50"
+					aria-label="Open settings"
+					title="Settings"
+				>
+					<SettingsIcon className="size-5" aria-hidden="true" />
+				</button>
+			</div>
+
+			<AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
+			<SettingsDialog
+				open={settingsOpen}
+				onClose={() => setSettingsOpen(false)}
+				settings={settings}
+				onThemeChange={setTheme}
+				onFontChange={setFont}
+				onStepFontSize={stepFontSize}
+				onResetSettings={resetSettings}
+			/>
+			<Toaster
+				position="bottom-center"
+				theme={toastTheme}
+				richColors
+				visibleToasts={2}
+				duration={2000}
+			/>
+		</main>
 	);
 };
 
